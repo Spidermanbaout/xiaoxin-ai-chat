@@ -228,7 +228,7 @@
   <div class="modal">
     <button class="close-x" id="authClose" title="关闭">✕</button>
     <h2>登录 / 注册</h2>
-    <div class="sub">注册送 50 点额度，每次使用扣 1 点。访客每天可免费使用 10 次。</div>
+    <div class="sub">必须登录才能使用。注册送 10 点免费额度，每次使用扣 1 点，用完请联系管理员增加额度。</div>
     <label for="authUsername">用户名（3-20 位字母、数字或下划线）</label>
     <input type="text" id="authUsername" autocomplete="username" placeholder="例如 magic">
     <label for="authPassword">密码（至少 6 位）</label>
@@ -438,7 +438,7 @@ function showThinking() {
 const auth = {
   token: localStorage.getItem('xiaoxin_token') || '',
   username: '',
-  quota: null, // 登录用户剩余额度；管理员 null = 无限；访客为今日剩余次数
+  quota: null, // 登录用户剩余额度；管理员 null = 无限；访客无额度（必须登录才能用）
   isAdmin: false,
   guest: true,
 };
@@ -456,7 +456,7 @@ function renderAuthArea() {
   row.className = 'row';
   if (auth.guest) {
     who.textContent = '访客';
-    quota.textContent = '今日剩余 ' + (auth.quota == null ? 10 : auth.quota) + ' 次免费使用';
+    quota.textContent = '登录后免费使用 10 次';
     const btn = document.createElement('button');
     btn.className = 'auth-btn primary';
     btn.textContent = '登录 / 注册';
@@ -504,7 +504,7 @@ async function refreshAuth() {
       auth.guest = true;
       auth.username = '';
       auth.isAdmin = false;
-      auth.quota = data.quota;
+      auth.quota = null;
     }
   } catch (e) { /* 网络问题时保持现状 */ }
   renderAuthArea();
@@ -544,7 +544,7 @@ async function doAuth(kind) {
     closeAuthModal();
     renderAuthArea();
     addMsg('ai', kind === 'register'
-      ? '注册成功，欢迎 ' + data.username + '！已送你 50 点额度，每次使用扣 1 点。'
+      ? '注册成功，欢迎 ' + data.username + '！已送你 ' + data.quota + ' 点免费额度，每次使用扣 1 点。'
       : '欢迎回来，' + data.username + '！' + (data.isAdmin ? '管理员额度无限。' : '当前额度 ' + data.quota + ' 点。'));
   } catch (e) {
     errEl.textContent = e.message;
@@ -698,6 +698,16 @@ async function callApi(endpoint, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (data && 'quota' in data) updateQuota(data.quota); // 成功扣点后、或额度不足时都同步显示
+  if (res.status === 401) { // 未登录 / token 失效：清掉失效 token 并弹出登录弹窗
+    auth.token = '';
+    localStorage.removeItem('xiaoxin_token');
+    auth.guest = true;
+    auth.username = '';
+    auth.isAdmin = false;
+    auth.quota = null;
+    renderAuthArea();
+    openAuthModal();
+  }
   if (!res.ok || !data.ok) throw new Error(data.error || ('请求失败（' + res.status + '）'));
   return data;
 }
@@ -705,6 +715,15 @@ async function callApi(endpoint, body) {
 async function send() {
   const text = inputEl.value.trim();
   if (!text || sendBtn.disabled) return;
+  if (auth.guest) { // 必须登录才能用：提示并弹出登录/注册弹窗，输入内容保留
+    const err = document.createElement('div');
+    err.className = 'msg error';
+    err.textContent = '请先登录后使用，注册即送 10 点免费额度';
+    chatEl.appendChild(err);
+    scrollBottom();
+    openAuthModal();
+    return;
+  }
   const m = MODES[mode];
   inputEl.value = '';
   inputEl.style.height = 'auto';
@@ -759,7 +778,10 @@ function newConversation() {
 }
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
-  b.addEventListener('click', () => switchMode(b.dataset.mode));
+  b.addEventListener('click', () => {
+    switchMode(b.dataset.mode);
+    if (auth.guest) openAuthModal(); // 访客点功能先提示登录
+  });
 });
 document.getElementById('newChatBtn').addEventListener('click', newConversation);
 document.getElementById('menuBtn').addEventListener('click', () => {

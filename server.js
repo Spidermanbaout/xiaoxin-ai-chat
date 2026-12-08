@@ -12,8 +12,7 @@ const RATE_LIMIT = 20; // 同一 IP 每分钟最多 20 次 API 请求
 const TIMEOUT_MS = 20000; // 每个模型 20 秒超时
 
 // ---------- 账号与额度 ----------
-const REGISTER_QUOTA = 50; // 注册送 50 点
-const GUEST_DAILY_LIMIT = 10; // 访客按 IP 每天 10 次成功调用
+const REGISTER_QUOTA = 10; // 注册送 10 点（必须登录才能用，访客不能调用 AI 功能）
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 登录 token 有效期 30 天
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || '';
@@ -114,25 +113,6 @@ function ensureAdmin() {
     };
   }
   saveStore();
-}
-
-// 访客计数：只存内存，服务重启清零（可接受）；按 Asia/Shanghai 日期重置
-const guestMap = new Map(); // ip -> { date, count }
-function shanghaiDate() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-}
-function guestUsedToday(ip) {
-  const rec = guestMap.get(ip);
-  return rec && rec.date === shanghaiDate() ? rec.count : 0;
-}
-function guestRemaining(ip) {
-  return Math.max(0, GUEST_DAILY_LIMIT - guestUsedToday(ip));
-}
-function guestRecordUse(ip) {
-  const today = shanghaiDate();
-  const rec = guestMap.get(ip);
-  if (!rec || rec.date !== today) guestMap.set(ip, { date: today, count: 1 });
-  else rec.count += 1;
 }
 
 // OpenRouter 免费模型轮换清单（2026-12-08 查 openrouter.ai/api/v1/models，
@@ -533,13 +513,13 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true, providers: providers.map((p) => p.name), models, rateLimitPerMinute: RATE_LIMIT });
   }
 
-  // 当前登录状态（访客返回今日剩余次数），前端侧边栏用
+  // 当前登录状态（访客只返回未登录状态），前端侧边栏用
   if (pathname === '/api/auth/me' && req.method === 'GET') {
     const user = authUser(req);
     if (user && !user.disabled) {
       return sendJson(res, 200, { ok: true, guest: false, ...publicUser(user) });
     }
-    return sendJson(res, 200, { ok: true, guest: true, quota: guestRemaining(ip) });
+    return sendJson(res, 200, { ok: true, guest: true });
   }
 
   // 管理员：列用户
@@ -656,11 +636,23 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true, username: target.username, disabled: target.disabled });
   }
 
-  // ---------- 6 个 AI 功能：先校验输入，再查额度，成功才扣点 ----------
+  // ---------- 6 个 AI 功能：必须登录，先查登录和额度，再校验输入，成功才扣点 ----------
   const isChat = pathname === '/api/chat';
   const singleDef = AI_ENDPOINTS[pathname];
   if (!isChat && !singleDef) {
     return sendJson(res, 404, { ok: false, error: '接口不存在。' });
+  }
+
+  // 登录门：访客（无 token / token 无效）直接 401；管理员无限；登录用户查余额
+  const user = authUser(req);
+  if (!user) {
+    return sendJson(res, 401, { ok: false, error: '请先登录后使用，注册即送 10 点免费额度' });
+  }
+  if (user.disabled) {
+    return sendJson(res, 403, { ok: false, error: '账号已被禁用，请联系管理员。', quota: user.quota });
+  }
+  if (!user.isAdmin && user.quota <= 0) {
+    return sendJson(res, 402, { ok: false, error: '额度已用完，请联系管理员增加额度', quota: 0 });
   }
 
   const textOf = (...keys) => {
@@ -688,35 +680,17 @@ async function handleApi(req, res, pathname) {
     finalMessages = [{ role: 'system', content: SYSTEM_PROMPTS[kind] }, { role: 'user', content: input }];
   }
 
-  // 额度门：管理员无限；登录用户查余额；访客查今日次数
-  const user = authUser(req);
-  if (user && user.disabled) {
-    return sendJson(res, 403, { ok: false, error: '账号已被禁用，请联系管理员。', quota: user.quota });
-  }
-  if (user && !user.isAdmin && user.quota <= 0) {
-    return sendJson(res, 402, { ok: false, error: '额度已用完，请联系管理员增加额度', quota: 0 });
-  }
-  if (!user && guestRemaining(ip) <= 0) {
-    return sendJson(res, 429, { ok: false, error: '今日免费次数已用完，注册后可获得 50 点额度', quota: 0 });
-  }
-
   try {
     const r = await chat(finalMessages, preferred);
-    // 成功才扣点 / 计数
-    let quota;
-    if (user) {
-      user.totalUsed = (user.totalUsed || 0) + 1;
-      if (!user.isAdmin) user.quota = Math.max(0, user.quota - 1);
-      saveStore();
-      quota = user.isAdmin ? null : user.quota;
-    } else {
-      guestRecordUse(ip);
-      quota = guestRemaining(ip);
-    }
+    // 成功才扣点（管理员不扣）
+    user.totalUsed = (user.totalUsed || 0) + 1;
+    if (!user.isAdmin) user.quota = Math.max(0, user.quota - 1);
+    saveStore();
+    const quota = user.isAdmin ? null : user.quota;
     return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content, quota });
   } catch (err) {
     console.error(`[${new Date().toISOString()}] ${pathname} error:`, err.message, err.details || '');
-    const quota = user ? (user.isAdmin ? null : user.quota) : guestRemaining(ip);
+    const quota = user.isAdmin ? null : user.quota;
     return sendJson(res, 500, { ok: false, error: friendlyError(err), quota });
   }
 }
@@ -766,5 +740,5 @@ ensureAdmin();
 
 server.listen(PORT, () => {
   console.log(`AI 聊天助手站已启动，端口 ${PORT}，已配置模型：${buildProviders().map((p) => p.name).join(', ') || '无（需配置 Key）'}`);
-  console.log(`账号系统：注册送 ${REGISTER_QUOTA} 点，访客每天 ${GUEST_DAILY_LIMIT} 次，管理员${ADMIN_ENABLED ? `已启用（${ADMIN_USERNAME}）` : '未启用（需设 ADMIN_USERNAME 和 ADMIN_PASSWORD）'}，数据文件 ${DATA_FILE}`);
+  console.log(`账号系统：必须登录才能用，注册送 ${REGISTER_QUOTA} 点，管理员${ADMIN_ENABLED ? `已启用（${ADMIN_USERNAME}）` : '未启用（需设 ADMIN_USERNAME 和 ADMIN_PASSWORD）'}，数据文件 ${DATA_FILE}`);
 });
