@@ -1,0 +1,1 @@
+{"description":"AI 聊天助手站：通用聊天 / 选题生成 / 视频脚本 / 口播稿 / AI 搜索 / 提示词优化，多模型自动兜底","engines":{"node":">=18"},"license":"MIT","main":"server.js","name":"altare-ai-chat","scripts":{"start":"node server.js"},"version":"1.0.0"}
