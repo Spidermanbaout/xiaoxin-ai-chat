@@ -34,7 +34,60 @@
   }
   .nav-btn:hover { background: #ececec; }
   .nav-btn.active { background: #ececec; color: #171717; font-weight: 600; }
-  .sidebar .foot { margin-top: auto; font-size: 12px; color: #a3a3a3; padding: 10px 12px; line-height: 1.7; }
+  .sidebar .foot { font-size: 12px; color: #a3a3a3; padding: 10px 12px; line-height: 1.7; }
+  /* 侧边栏底部登录状态区 */
+  .auth-area { margin-top: auto; border-top: 1px solid #ececec; padding: 12px; font-size: 13px; }
+  .auth-area .who { color: #171717; font-weight: 600; margin-bottom: 2px; word-break: break-all; }
+  .auth-area .quota { color: #737373; margin-bottom: 10px; }
+  .auth-area .row { display: flex; gap: 8px; }
+  .auth-btn {
+    flex: 1; border: 1px solid #e5e5e5; background: #fff; border-radius: 999px;
+    padding: 8px 10px; font-size: 13px; cursor: pointer; color: #171717;
+  }
+  .auth-btn:hover { background: #f0f0f0; }
+  .auth-btn.primary { background: #171717; color: #fff; border-color: #171717; }
+  .auth-btn.primary:hover { background: #333; }
+  /* 弹窗（登录/注册、管理后台） */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 50;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    background: #fff; border-radius: 20px; padding: 24px; width: 100%; max-width: 360px;
+    box-shadow: 0 16px 48px rgba(0,0,0,.18);
+  }
+  .modal.wide { max-width: 720px; max-height: 86vh; overflow-y: auto; }
+  .modal h2 { font-size: 18px; margin-bottom: 4px; }
+  .modal .sub { font-size: 13px; color: #737373; margin-bottom: 16px; line-height: 1.6; }
+  .modal label { display: block; font-size: 13px; color: #404040; margin: 12px 0 6px; }
+  .modal input[type="text"], .modal input[type="password"] {
+    width: 100%; border: 1px solid #e5e5e5; border-radius: 12px; padding: 11px 14px;
+    font-size: 15px; font-family: inherit; color: #171717; background: #fff;
+  }
+  .modal input:focus { outline: 2px solid #171717; outline-offset: -1px; }
+  .modal .err { display: none; background: #fef2f2; color: #b91c1c; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-top: 14px; }
+  .modal .actions { display: flex; gap: 10px; margin-top: 20px; }
+  .modal .actions button {
+    flex: 1; border-radius: 999px; padding: 11px; font-size: 14px; cursor: pointer;
+    border: 1px solid #e5e5e5; background: #fff; color: #171717;
+  }
+  .modal .actions button.primary { background: #171717; color: #fff; border-color: #171717; }
+  .modal .actions button:disabled { opacity: .5; cursor: wait; }
+  .modal .close-x { float: right; border: none; background: none; font-size: 18px; cursor: pointer; color: #737373; padding: 2px 6px; }
+  /* 管理后台表格 */
+  .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .admin-table th, .admin-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; }
+  .admin-table th { color: #8e8e8e; font-weight: 500; }
+  .admin-table .grant-input { width: 72px; border: 1px solid #e5e5e5; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+  .admin-table .small-btn {
+    border: 1px solid #e5e5e5; background: #fff; border-radius: 999px; padding: 5px 12px;
+    font-size: 12.5px; cursor: pointer; color: #171717; white-space: nowrap;
+  }
+  .admin-table .small-btn:hover { background: #f0f0f0; }
+  .admin-table .small-btn.danger { color: #b91c1c; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; background: #f0f0f0; color: #404040; }
+  .badge.off { background: #fef2f2; color: #b91c1c; }
   .menu-btn {
     display: none; background: none; border: none; font-size: 20px; cursor: pointer; color: #171717; padding: 4px 8px;
   }
@@ -143,6 +196,7 @@
     <button class="nav-btn" data-mode="speech">口播稿</button>
     <button class="nav-btn" data-mode="search">AI 搜索</button>
     <button class="nav-btn" data-mode="prompt">提示词优化</button>
+    <div class="auth-area" id="authArea"></div>
     <div class="foot">模型按顺序自动兜底：OpenRouter → Gemini → FreeModel → InferAll → MindsHub → Pollinations → Cloudflare → Cohere</div>
   </aside>
 
@@ -168,6 +222,35 @@
       <div class="input-hint" id="modeDesc">随便聊聊，支持多轮对话。</div>
     </div>
   </div>
+
+<!-- 登录 / 注册弹窗 -->
+<div class="modal-mask" id="authModal">
+  <div class="modal">
+    <button class="close-x" id="authClose" title="关闭">✕</button>
+    <h2>登录 / 注册</h2>
+    <div class="sub">注册送 50 点额度，每次使用扣 1 点。访客每天可免费使用 10 次。</div>
+    <label for="authUsername">用户名（3-20 位字母、数字或下划线）</label>
+    <input type="text" id="authUsername" autocomplete="username" placeholder="例如 magic">
+    <label for="authPassword">密码（至少 6 位）</label>
+    <input type="password" id="authPassword" autocomplete="current-password" placeholder="输入密码">
+    <div class="err" id="authErr"></div>
+    <div class="actions">
+      <button id="registerBtn">注册</button>
+      <button id="loginBtn" class="primary">登录</button>
+    </div>
+  </div>
+</div>
+
+<!-- 管理后台弹窗 -->
+<div class="modal-mask" id="adminModal">
+  <div class="modal wide">
+    <button class="close-x" id="adminClose" title="关闭">✕</button>
+    <h2>管理后台</h2>
+    <div class="sub">给用户加额度（填负数可扣减），或禁用 / 启用账号。操作后列表自动刷新。</div>
+    <div class="err" id="adminErr"></div>
+    <div id="adminTableWrap">加载中…</div>
+  </div>
+</div>
 
 <script>
 const MODES = {
@@ -351,14 +434,270 @@ function showThinking() {
   return div;
 }
 
+// ---- 账号与额度 ----
+const auth = {
+  token: localStorage.getItem('xiaoxin_token') || '',
+  username: '',
+  quota: null, // 登录用户剩余额度；管理员 null = 无限；访客为今日剩余次数
+  isAdmin: false,
+  guest: true,
+};
+const authArea = document.getElementById('authArea');
+const authModal = document.getElementById('authModal');
+const adminModal = document.getElementById('adminModal');
+
+function renderAuthArea() {
+  authArea.innerHTML = '';
+  const who = document.createElement('div');
+  who.className = 'who';
+  const quota = document.createElement('div');
+  quota.className = 'quota';
+  const row = document.createElement('div');
+  row.className = 'row';
+  if (auth.guest) {
+    who.textContent = '访客';
+    quota.textContent = '今日剩余 ' + (auth.quota == null ? 10 : auth.quota) + ' 次免费使用';
+    const btn = document.createElement('button');
+    btn.className = 'auth-btn primary';
+    btn.textContent = '登录 / 注册';
+    btn.onclick = () => openAuthModal();
+    row.appendChild(btn);
+  } else {
+    who.textContent = auth.username + (auth.isAdmin ? '（管理员）' : '');
+    quota.textContent = auth.isAdmin ? '额度 无限' : '额度 ' + auth.quota;
+    if (auth.isAdmin) {
+      const adminBtn = document.createElement('button');
+      adminBtn.className = 'auth-btn';
+      adminBtn.textContent = '管理后台';
+      adminBtn.onclick = () => openAdminModal();
+      row.appendChild(adminBtn);
+    }
+    const outBtn = document.createElement('button');
+    outBtn.className = 'auth-btn';
+    outBtn.textContent = '退出';
+    outBtn.onclick = logout;
+    row.appendChild(outBtn);
+  }
+  authArea.appendChild(who);
+  authArea.appendChild(quota);
+  authArea.appendChild(row);
+}
+
+function updateQuota(quota) {
+  auth.quota = quota;
+  renderAuthArea();
+}
+
+async function refreshAuth() {
+  try {
+    const headers = {};
+    if (auth.token) headers.Authorization = 'Bearer ' + auth.token;
+    const res = await fetch('/api/auth/me', { headers });
+    const data = await res.json();
+    if (data.ok && !data.guest) {
+      auth.guest = false;
+      auth.username = data.username;
+      auth.quota = data.quota;
+      auth.isAdmin = Boolean(data.isAdmin);
+    } else {
+      if (auth.token) { auth.token = ''; localStorage.removeItem('xiaoxin_token'); } // token 失效
+      auth.guest = true;
+      auth.username = '';
+      auth.isAdmin = false;
+      auth.quota = data.quota;
+    }
+  } catch (e) { /* 网络问题时保持现状 */ }
+  renderAuthArea();
+}
+
+function openAuthModal() {
+  document.getElementById('authErr').style.display = 'none';
+  authModal.classList.add('open');
+  document.getElementById('authUsername').focus();
+}
+function closeAuthModal() { authModal.classList.remove('open'); }
+
+async function doAuth(kind) {
+  const username = document.getElementById('authUsername').value.trim();
+  const password = document.getElementById('authPassword').value;
+  const errEl = document.getElementById('authErr');
+  const loginBtn = document.getElementById('loginBtn');
+  const registerBtn = document.getElementById('registerBtn');
+  errEl.style.display = 'none';
+  loginBtn.disabled = true;
+  registerBtn.disabled = true;
+  try {
+    const res = await fetch('/api/auth/' + kind, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || '操作失败，请重试。');
+    auth.token = data.token;
+    localStorage.setItem('xiaoxin_token', data.token);
+    auth.guest = false;
+    auth.username = data.username;
+    auth.quota = data.quota;
+    auth.isAdmin = Boolean(data.isAdmin);
+    document.getElementById('authPassword').value = '';
+    closeAuthModal();
+    renderAuthArea();
+    addMsg('ai', kind === 'register'
+      ? '注册成功，欢迎 ' + data.username + '！已送你 50 点额度，每次使用扣 1 点。'
+      : '欢迎回来，' + data.username + '！' + (data.isAdmin ? '管理员额度无限。' : '当前额度 ' + data.quota + ' 点。'));
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  } finally {
+    loginBtn.disabled = false;
+    registerBtn.disabled = false;
+  }
+}
+
+async function logout() {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth.token },
+      body: '{}',
+    });
+  } catch (e) { /* 忽略 */ }
+  auth.token = '';
+  localStorage.removeItem('xiaoxin_token');
+  await refreshAuth();
+}
+
+document.getElementById('loginBtn').addEventListener('click', () => doAuth('login'));
+document.getElementById('registerBtn').addEventListener('click', () => doAuth('register'));
+document.getElementById('authClose').addEventListener('click', closeAuthModal);
+document.getElementById('authPassword').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') doAuth('login');
+});
+authModal.addEventListener('click', (e) => { if (e.target === authModal) closeAuthModal(); });
+
+// ---- 管理后台 ----
+function adminError(msg) {
+  const errEl = document.getElementById('adminErr');
+  if (!msg) { errEl.style.display = 'none'; return; }
+  errEl.textContent = msg;
+  errEl.style.display = 'block';
+}
+
+async function adminFetch(path, body) {
+  const options = { headers: { Authorization: 'Bearer ' + auth.token } };
+  if (body) {
+    options.method = 'POST';
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || '操作失败，请重试。');
+  return data;
+}
+
+async function loadAdminUsers() {
+  const wrap = document.getElementById('adminTableWrap');
+  adminError('');
+  try {
+    const data = await adminFetch('/api/admin/users');
+    const table = document.createElement('table');
+    table.className = 'admin-table';
+    const head = document.createElement('tr');
+    for (const t of ['用户名', '额度', '累计使用', '状态', '加额度', '操作']) {
+      const th = document.createElement('th');
+      th.textContent = t;
+      head.appendChild(th);
+    }
+    table.appendChild(head);
+    for (const u of data.users) {
+      const tr = document.createElement('tr');
+      const cells = [
+        u.username + (u.isAdmin ? '（管理员）' : ''),
+        u.isAdmin ? '无限' : String(u.quota),
+        String(u.totalUsed),
+      ];
+      for (const c of cells) {
+        const td = document.createElement('td');
+        td.textContent = c;
+        tr.appendChild(td);
+      }
+      const statusTd = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'badge' + (u.disabled ? ' off' : '');
+      badge.textContent = u.disabled ? '已禁用' : '正常';
+      statusTd.appendChild(badge);
+      tr.appendChild(statusTd);
+
+      const grantTd = document.createElement('td');
+      const opTd = document.createElement('td');
+      if (!u.isAdmin) {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.className = 'grant-input';
+        input.placeholder = '如 100';
+        const grantBtn = document.createElement('button');
+        grantBtn.className = 'small-btn';
+        grantBtn.textContent = '加额度';
+        grantBtn.onclick = async () => {
+          const amount = Number(input.value);
+          if (!amount) { adminError('请输入要加的额度数量（负数表示扣减）。'); return; }
+          try {
+            await adminFetch('/api/admin/grant', { username: u.username, amount });
+            loadAdminUsers();
+          } catch (e) { adminError(e.message); }
+        };
+        grantTd.appendChild(input);
+        grantTd.appendChild(document.createTextNode(' '));
+        grantTd.appendChild(grantBtn);
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.className = 'small-btn' + (u.disabled ? '' : ' danger');
+        toggleBtn.textContent = u.disabled ? '启用' : '禁用';
+        toggleBtn.onclick = async () => {
+          try {
+            await adminFetch('/api/admin/disable', { username: u.username, disabled: !u.disabled });
+            loadAdminUsers();
+          } catch (e) { adminError(e.message); }
+        };
+        opTd.appendChild(toggleBtn);
+      } else {
+        grantTd.textContent = '—';
+        opTd.textContent = '—';
+      }
+      tr.appendChild(grantTd);
+      tr.appendChild(opTd);
+      table.appendChild(tr);
+    }
+    wrap.innerHTML = '';
+    wrap.appendChild(table);
+  } catch (e) {
+    wrap.textContent = '';
+    adminError(e.message);
+  }
+}
+
+function openAdminModal() {
+  adminModal.classList.add('open');
+  loadAdminUsers();
+}
+document.getElementById('adminClose').addEventListener('click', () => adminModal.classList.remove('open'));
+adminModal.addEventListener('click', (e) => { if (e.target === adminModal) adminModal.classList.remove('open'); });
+
+refreshAuth();
+
 async function callApi(endpoint, body) {
   if (selectedModel) body.preferred = selectedModel;
+  const headers = { 'Content-Type': 'application/json' };
+  if (auth.token) headers.Authorization = 'Bearer ' + auth.token;
   const res = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (data && 'quota' in data) updateQuota(data.quota); // 成功扣点后、或额度不足时都同步显示
   if (!res.ok || !data.ok) throw new Error(data.error || ('请求失败（' + res.status + '）'));
   return data;
 }

@@ -3,12 +3,137 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const BODY_LIMIT = 100 * 1024; // 请求体上限 100KB
 const RATE_LIMIT = 20; // 同一 IP 每分钟最多 20 次 API 请求
 const TIMEOUT_MS = 20000; // 每个模型 20 秒超时
+
+// ---------- 账号与额度 ----------
+const REGISTER_QUOTA = 50; // 注册送 50 点
+const GUEST_DAILY_LIMIT = 10; // 访客按 IP 每天 10 次成功调用
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 登录 token 有效期 30 天
+const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || '';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+const ADMIN_ENABLED = Boolean(ADMIN_USERNAME && ADMIN_PASSWORD);
+// 数据文件：DATA_DIR 控制目录，默认 ./data/users.json（相对应用目录）
+// 注意：部署平台重新部署时文件系统是否保留不确定，代码不做假设；
+// 若平台不保留，用户数据会随重新部署丢失，届时需把 DATA_DIR 指到持久卷或换存储。
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(__dirname, process.env.DATA_DIR)
+  : path.join(__dirname, 'data');
+const DATA_FILE = path.join(DATA_DIR, 'users.json');
+
+// 存储层（单独封装，方便以后换存储）：内存里一份 store，变更后原子落盘
+// store = { users: {用户名: {username,salt,hash,quota,disabled,isAdmin,createdAt,totalUsed}},
+//           sessions: {token: {username, expiresAt}} }
+let store = { users: {}, sessions: {} };
+
+function loadStore() {
+  try {
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      store = {
+        users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+      };
+    }
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('读取数据文件失败，按空数据启动:', e.message);
+    store = { users: {}, sessions: {} };
+  }
+  pruneSessions();
+}
+
+function saveStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${DATA_FILE}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
+  fs.renameSync(tmp, DATA_FILE); // 原子替换，避免写一半损坏
+}
+
+function pruneSessions() {
+  const now = Date.now();
+  for (const [token, s] of Object.entries(store.sessions)) {
+    if (!s || s.expiresAt < now || !store.users[s.username]) delete store.sessions[token];
+  }
+}
+
+function getUser(username) {
+  return store.users[username] || null;
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password, user) {
+  const hash = crypto.scryptSync(password, user.salt, 64);
+  const expected = Buffer.from(user.hash, 'hex');
+  return hash.length === expected.length && crypto.timingSafeEqual(hash, expected);
+}
+
+function createSession(username) {
+  const token = crypto.randomBytes(32).toString('hex');
+  store.sessions[token] = { username, expiresAt: Date.now() + SESSION_TTL_MS };
+  saveStore();
+  return token;
+}
+
+// 从 Authorization: Bearer <token> 解析当前用户；无 token / token 无效返回 null（按访客处理）
+function authUser(req) {
+  const header = req.headers.authorization || '';
+  const m = /^Bearer\s+(.+)$/i.exec(header);
+  if (!m) return null;
+  const session = store.sessions[m[1].trim()];
+  if (!session || session.expiresAt < Date.now()) return null;
+  return getUser(session.username);
+}
+
+// 启动时确保管理员账号存在；密码以环境变量为准，每次启动同步（改环境变量即可改密码）
+function ensureAdmin() {
+  if (!ADMIN_ENABLED) return;
+  const { salt, hash } = hashPassword(ADMIN_PASSWORD);
+  const existing = getUser(ADMIN_USERNAME);
+  if (existing) {
+    existing.salt = salt;
+    existing.hash = hash;
+    existing.isAdmin = true;
+    existing.disabled = false;
+  } else {
+    store.users[ADMIN_USERNAME] = {
+      username: ADMIN_USERNAME, salt, hash,
+      quota: 0, disabled: false, isAdmin: true,
+      createdAt: new Date().toISOString(), totalUsed: 0,
+    };
+  }
+  saveStore();
+}
+
+// 访客计数：只存内存，服务重启清零（可接受）；按 Asia/Shanghai 日期重置
+const guestMap = new Map(); // ip -> { date, count }
+function shanghaiDate() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+}
+function guestUsedToday(ip) {
+  const rec = guestMap.get(ip);
+  return rec && rec.date === shanghaiDate() ? rec.count : 0;
+}
+function guestRemaining(ip) {
+  return Math.max(0, GUEST_DAILY_LIMIT - guestUsedToday(ip));
+}
+function guestRecordUse(ip) {
+  const today = shanghaiDate();
+  const rec = guestMap.get(ip);
+  if (!rec || rec.date !== today) guestMap.set(ip, { date: today, count: 1 });
+  else rec.count += 1;
+}
 
 // OpenRouter 免费模型轮换清单（2026-12-08 查 openrouter.ai/api/v1/models，
 // pricing.prompt 为 "0" 的模型中挑的通用聊天模型；deepseek-chat-v3.1:free 已下架）
@@ -375,6 +500,22 @@ function friendlyError(err) {
 }
 
 // ---------- API 处理 ----------
+const AI_ENDPOINTS = {
+  '/api/topics': ['topics', ['topic', 'keyword', 'prompt', 'text']],
+  '/api/script': ['script', ['topic', 'title', 'prompt', 'text']],
+  '/api/speech': ['speech', ['topic', 'title', 'prompt', 'text']],
+  '/api/search': ['search', ['query', 'question', 'prompt', 'text']],
+  '/api/prompt': ['prompt', ['prompt', 'text']],
+};
+
+function publicUser(user) {
+  return {
+    username: user.username,
+    quota: user.isAdmin ? null : user.quota, // 管理员 null = 无限
+    isAdmin: Boolean(user.isAdmin),
+  };
+}
+
 async function handleApi(req, res, pathname) {
   const ip = req.socket.remoteAddress || 'unknown';
   if (rateLimited(ip)) {
@@ -390,6 +531,32 @@ async function handleApi(req, res, pathname) {
       }
     }
     return sendJson(res, 200, { ok: true, providers: providers.map((p) => p.name), models, rateLimitPerMinute: RATE_LIMIT });
+  }
+
+  // 当前登录状态（访客返回今日剩余次数），前端侧边栏用
+  if (pathname === '/api/auth/me' && req.method === 'GET') {
+    const user = authUser(req);
+    if (user && !user.disabled) {
+      return sendJson(res, 200, { ok: true, guest: false, ...publicUser(user) });
+    }
+    return sendJson(res, 200, { ok: true, guest: true, quota: guestRemaining(ip) });
+  }
+
+  // 管理员：列用户
+  if (pathname === '/api/admin/users' && req.method === 'GET') {
+    const user = authUser(req);
+    if (!user || !user.isAdmin) return sendJson(res, 403, { ok: false, error: '只有管理员能访问。' });
+    const users = Object.values(store.users)
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+      .map((u) => ({
+        username: u.username,
+        quota: u.isAdmin ? null : u.quota,
+        disabled: Boolean(u.disabled),
+        isAdmin: Boolean(u.isAdmin),
+        createdAt: u.createdAt,
+        totalUsed: u.totalUsed || 0,
+      }));
+    return sendJson(res, 200, { ok: true, users });
   }
 
   if (req.method !== 'POST') {
@@ -411,6 +578,91 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 400, { ok: false, error: '请求格式不对，需要 JSON。' });
   }
 
+  // ---------- 注册 / 登录 / 退出 ----------
+  if (pathname === '/api/auth/register') {
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!USERNAME_RE.test(username)) {
+      return sendJson(res, 400, { ok: false, error: '用户名需为 3-20 位字母、数字或下划线。' });
+    }
+    if (password.length < 6) {
+      return sendJson(res, 400, { ok: false, error: '密码至少 6 位。' });
+    }
+    if (getUser(username) || (ADMIN_ENABLED && username === ADMIN_USERNAME)) {
+      return sendJson(res, 409, { ok: false, error: '这个用户名已被注册，换一个试试。' });
+    }
+    const { salt, hash } = hashPassword(password);
+    store.users[username] = {
+      username, salt, hash,
+      quota: REGISTER_QUOTA, disabled: false, isAdmin: false,
+      createdAt: new Date().toISOString(), totalUsed: 0,
+    };
+    saveStore();
+    const token = createSession(username);
+    return sendJson(res, 200, { ok: true, token, ...publicUser(store.users[username]) });
+  }
+
+  if (pathname === '/api/auth/login') {
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const user = getUser(username);
+    if (!user || !verifyPassword(password, user)) {
+      return sendJson(res, 401, { ok: false, error: '用户名或密码不对。' });
+    }
+    if (user.disabled) {
+      return sendJson(res, 403, { ok: false, error: '账号已被禁用，请联系管理员。' });
+    }
+    pruneSessions();
+    const token = createSession(username);
+    return sendJson(res, 200, { ok: true, token, ...publicUser(user) });
+  }
+
+  if (pathname === '/api/auth/logout') {
+    const header = req.headers.authorization || '';
+    const m = /^Bearer\s+(.+)$/i.exec(header);
+    if (m && store.sessions[m[1].trim()]) {
+      delete store.sessions[m[1].trim()];
+      saveStore();
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ---------- 管理员：发额度 / 禁用 ----------
+  if (pathname === '/api/admin/grant' || pathname === '/api/admin/disable') {
+    const admin = authUser(req);
+    if (!admin || !admin.isAdmin) return sendJson(res, 403, { ok: false, error: '只有管理员能访问。' });
+    const target = getUser(typeof body.username === 'string' ? body.username.trim() : '');
+    if (!target) return sendJson(res, 404, { ok: false, error: '用户不存在。' });
+
+    if (pathname === '/api/admin/grant') {
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount === 0) {
+        return sendJson(res, 400, { ok: false, error: '额度数量不对，请输入非零数字（可负数扣减）。' });
+      }
+      if (target.isAdmin) {
+        return sendJson(res, 400, { ok: false, error: '管理员额度无限，无需发放。' });
+      }
+      target.quota = Math.max(0, target.quota + Math.trunc(amount));
+      saveStore();
+      return sendJson(res, 200, { ok: true, username: target.username, quota: target.quota });
+    }
+
+    // disable
+    if (target.isAdmin) {
+      return sendJson(res, 400, { ok: false, error: '不能禁用管理员账号。' });
+    }
+    target.disabled = Boolean(body.disabled);
+    saveStore();
+    return sendJson(res, 200, { ok: true, username: target.username, disabled: target.disabled });
+  }
+
+  // ---------- 6 个 AI 功能：先校验输入，再查额度，成功才扣点 ----------
+  const isChat = pathname === '/api/chat';
+  const singleDef = AI_ENDPOINTS[pathname];
+  if (!isChat && !singleDef) {
+    return sendJson(res, 404, { ok: false, error: '接口不存在。' });
+  }
+
   const textOf = (...keys) => {
     for (const k of keys) {
       if (typeof body[k] === 'string' && body[k].trim()) return body[k].trim();
@@ -419,59 +671,53 @@ async function handleApi(req, res, pathname) {
   };
   const preferred = typeof body.preferred === 'string' ? body.preferred : '';
 
+  let finalMessages;
+  if (isChat) {
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const clean = messages
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+      .slice(-20)
+      .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+    if (clean.length === 0) return sendJson(res, 400, { ok: false, error: '消息内容不能为空。' });
+    const hasSystem = messages.some((m) => m && m.role === 'system');
+    finalMessages = hasSystem ? clean : [{ role: 'system', content: SYSTEM_PROMPTS.chat }, ...clean];
+  } else {
+    const [kind, keys] = singleDef;
+    const input = textOf(...keys);
+    if (!input) return sendJson(res, 400, { ok: false, error: '内容不能为空。' });
+    finalMessages = [{ role: 'system', content: SYSTEM_PROMPTS[kind] }, { role: 'user', content: input }];
+  }
+
+  // 额度门：管理员无限；登录用户查余额；访客查今日次数
+  const user = authUser(req);
+  if (user && user.disabled) {
+    return sendJson(res, 403, { ok: false, error: '账号已被禁用，请联系管理员。', quota: user.quota });
+  }
+  if (user && !user.isAdmin && user.quota <= 0) {
+    return sendJson(res, 402, { ok: false, error: '额度已用完，请联系管理员增加额度', quota: 0 });
+  }
+  if (!user && guestRemaining(ip) <= 0) {
+    return sendJson(res, 429, { ok: false, error: '今日免费次数已用完，注册后可获得 50 点额度', quota: 0 });
+  }
+
   try {
-    if (pathname === '/api/chat') {
-      const messages = Array.isArray(body.messages) ? body.messages : [];
-      const clean = messages
-        .filter((m) => m && typeof m.content === 'string' && m.content.trim())
-        .slice(-20)
-        .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
-      if (clean.length === 0) return sendJson(res, 400, { ok: false, error: '消息内容不能为空。' });
-      const hasSystem = messages.some((m) => m && m.role === 'system');
-      const finalMessages = hasSystem ? clean : [{ role: 'system', content: SYSTEM_PROMPTS.chat }, ...clean];
-      const r = await chat(finalMessages, preferred);
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
+    const r = await chat(finalMessages, preferred);
+    // 成功才扣点 / 计数
+    let quota;
+    if (user) {
+      user.totalUsed = (user.totalUsed || 0) + 1;
+      if (!user.isAdmin) user.quota = Math.max(0, user.quota - 1);
+      saveStore();
+      quota = user.isAdmin ? null : user.quota;
+    } else {
+      guestRecordUse(ip);
+      quota = guestRemaining(ip);
     }
-
-    const single = async (kind, keys) => {
-      const input = textOf(...keys);
-      if (!input) {
-        sendJson(res, 400, { ok: false, error: '内容不能为空。' });
-        return null;
-      }
-      return chat([{ role: 'system', content: SYSTEM_PROMPTS[kind] }, { role: 'user', content: input }], preferred);
-    };
-
-    if (pathname === '/api/topics') {
-      const r = await single('topics', ['topic', 'keyword', 'prompt', 'text']);
-      if (!r) return;
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
-    }
-    if (pathname === '/api/script') {
-      const r = await single('script', ['topic', 'title', 'prompt', 'text']);
-      if (!r) return;
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
-    }
-    if (pathname === '/api/speech') {
-      const r = await single('speech', ['topic', 'title', 'prompt', 'text']);
-      if (!r) return;
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
-    }
-    if (pathname === '/api/search') {
-      const r = await single('search', ['query', 'question', 'prompt', 'text']);
-      if (!r) return;
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
-    }
-    if (pathname === '/api/prompt') {
-      const r = await single('prompt', ['prompt', 'text']);
-      if (!r) return;
-      return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content });
-    }
-
-    return sendJson(res, 404, { ok: false, error: '接口不存在。' });
+    return sendJson(res, 200, { ok: true, provider: r.provider, model: r.model, content: r.content, quota });
   } catch (err) {
     console.error(`[${new Date().toISOString()}] ${pathname} error:`, err.message, err.details || '');
-    return sendJson(res, 500, { ok: false, error: friendlyError(err) });
+    const quota = user ? (user.isAdmin ? null : user.quota) : guestRemaining(ip);
+    return sendJson(res, 500, { ok: false, error: friendlyError(err), quota });
   }
 }
 
@@ -515,6 +761,10 @@ const server = http.createServer((req, res) => {
   }
 });
 
+loadStore();
+ensureAdmin();
+
 server.listen(PORT, () => {
   console.log(`AI 聊天助手站已启动，端口 ${PORT}，已配置模型：${buildProviders().map((p) => p.name).join(', ') || '无（需配置 Key）'}`);
+  console.log(`账号系统：注册送 ${REGISTER_QUOTA} 点，访客每天 ${GUEST_DAILY_LIMIT} 次，管理员${ADMIN_ENABLED ? `已启用（${ADMIN_USERNAME}）` : '未启用（需设 ADMIN_USERNAME 和 ADMIN_PASSWORD）'}，数据文件 ${DATA_FILE}`);
 });

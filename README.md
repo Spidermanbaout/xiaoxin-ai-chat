@@ -12,7 +12,10 @@
 | 口播稿 | `POST /api/speech` | 给主题，写 150–220 字口播稿 |
 | AI 搜索 | `POST /api/search` | 基于模型知识回答（未联网实时搜索） |
 | 提示词优化 | `POST /api/prompt` | 改写提示词并说明改了什么 |
-| 健康检查 | `GET /api/health` | 返回已配置的模型列表 |
+| 健康检查 | `GET /api/health` | 返回已配置的模型列表（不扣额度、无需登录） |
+| 注册 / 登录 / 退出 | `POST /api/auth/register`、`/api/auth/login`、`/api/auth/logout` | 用户名 + 密码，登录后返回 token |
+| 当前状态 | `GET /api/auth/me` | 登录用户返回用户名/额度；访客返回今日剩余次数 |
+| 管理员 | `GET /api/admin/users`、`POST /api/admin/grant`、`POST /api/admin/disable` | 仅管理员 token 可调 |
 
 ## 模型兜底
 
@@ -26,6 +29,21 @@
 6. **Pollinations** — `https://text.pollinations.ai/v1/chat/completions`，免费、无需 Key，默认模型 `openai`
 7. **Cloudflare Workers AI** — OpenAI 兼容端点 `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions`，模型 `@cf/meta/llama-3.3-70b-instruct-fp8-fast`，每天 10,000 Neurons 免费
 8. **Cohere** — `POST https://api.cohere.com/v2/chat`，试用 Key 免费（每月 1,000 次调用、无需绑卡），模型 `command-r-plus-08-2024`
+
+## 账号与额度（参照 ChatGPT 免费额度模式）
+
+- **注册登录**：用户名 + 密码注册（不用邮箱）。用户名 3-20 位字母、数字或下划线，唯一；密码至少 6 位，用 `crypto.scrypt` 加盐哈希存储，绝不存明文。登录后发随机 session token（有效期 30 天），前端存 localStorage，请求带 `Authorization: Bearer <token>`。
+- **额度**：注册送 **50 点**。6 个 AI 功能每次**成功**调用扣 1 点，调用失败不扣。额度为 0 时接口返回 HTTP 402 和中文提示“额度已用完，请联系管理员增加额度”。
+- **访客**（未登录）：按 IP 每天限 **10 次**成功调用，按 Asia/Shanghai 日期重置；超了返回 HTTP 429 和中文提示“今日免费次数已用完，注册后可获得 50 点额度”。访客计数只存内存，**服务重启后清零**。
+- **管理员**：环境变量 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 都设了才启用。服务启动时确保该管理员账号存在，密码以环境变量为准、每次启动同步更新（改环境变量即可改密码）。管理员额度无限、不扣点。管理员登录后左侧边栏有“管理后台”入口，可看所有用户、给指定用户加额度（可填负数扣减，结果不低于 0）、禁用/启用账号。被禁用的用户登录和调用都会被拒绝。
+- **数据存储**：用户和 session 存在 JSON 文件里，路径由 `DATA_DIR` 控制，默认 `./data/users.json`（相对应用目录）；写入是原子化的（先写临时文件再 rename）。**注意：部署平台重新部署时文件系统是否保留还不确定**——如果 Altare 重新部署会清空文件系统，用户数据会随之丢失，届时需要把 `DATA_DIR` 指到持久卷，或把存储层换成数据库/KV（存储已单独封装成几个函数，方便替换）。
+- 每次 AI 调用成功后，接口响应带 `quota` 字段：登录用户为剩余额度，访客为今日剩余次数，管理员为 `null`（无限），前端据此更新侧边栏显示。
+
+### 管理员怎么发额度
+
+1. 在 Altare 控制台的环境变量里设好 `ADMIN_USERNAME`（如 `magic`）和 `ADMIN_PASSWORD`（自己定的强密码），保存后应用重新部署即生效。
+2. 打开站点，点左侧边栏底部“登录 / 注册”，用管理员用户名和密码登录。
+3. 登录后侧边栏出现“管理后台”按钮，点开看到用户列表；在某用户那行输入要加的点数（如 `100`），点“加额度”即可（填负数是扣减）。同一行还能禁用/启用该账号。
 
 ## 环境变量
 
@@ -52,6 +70,9 @@ Key 全部从环境变量读，**绝不要把 Key 写进代码或提交到 GitHu
 | `COHERE_KEY` | 否 | — | Cohere 试用 Key（每月 1,000 次调用） | https://dashboard.cohere.com/api-keys |
 | `COHERE_MODEL` | 否 | `command-r-plus-08-2024` | Cohere 模型 | — |
 | `SITE_URL` | 否 | — | OpenRouter 的 HTTP-Referer | — |
+| `ADMIN_USERNAME` | 否 | — | 管理员用户名（与 `ADMIN_PASSWORD` 都设了才启用管理员） | — |
+| `ADMIN_PASSWORD` | 否 | — | 管理员密码（每次启动同步，改这里即可改密码） | — |
+| `DATA_DIR` | 否 | `./data` | 用户数据目录，数据文件为 `$DATA_DIR/users.json` | — |
 | `PORT` | 否 | `3000` | 监听端口（Altare 会自动注入 `$PORT`） | — |
 
 ## 本地运行
@@ -74,7 +95,8 @@ node server.js
 
 ## 安全与限制
 
-- 公开版，无登录系统（后续再加）。
+- 有账号和额度系统：注册送 50 点，访客每天 10 次，管理员可发额度/禁用账号（见上文“账号与额度”）。
+- 密码用 `crypto.scrypt` 加盐哈希存储，绝不存明文；登录 token 为随机值，30 天过期。
 - 同一 IP 每分钟最多 20 次 API 请求，超了返回 429。
 - 请求体上限 100KB。
 - 每个模型调用 20 秒超时，超时自动换下一个。
