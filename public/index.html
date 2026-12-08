@@ -44,26 +44,26 @@
     display: flex; align-items: center; gap: 8px;
     padding: 10px 16px; border-bottom: 1px solid #f0f0f0;
   }
-  .model-picker { position: relative; }
+  /* 模型选择器：输入框右下角的浅灰胶囊（ChatGPT 式），菜单往上弹 */
+  .model-picker { position: relative; flex-shrink: 0; }
   .model-picker-btn {
-    display: flex; align-items: center; gap: 6px;
-    border: none; background: transparent; cursor: pointer;
-    font-size: 16px; font-weight: 600; color: #171717;
-    padding: 6px 8px; border-radius: 10px; max-width: 60vw;
+    display: flex; align-items: center;
+    border: none; background: #ececec; cursor: pointer;
+    font-size: 13px; font-weight: 500; color: #171717;
+    padding: 7px 12px; border-radius: 999px; max-width: 220px; height: 32px; margin-bottom: 2px;
   }
-  .model-picker-btn:hover { background: #f5f5f5; }
+  .model-picker-btn:hover { background: #e2e2e2; }
   .model-picker-btn:focus { outline: none; }
   .model-picker-btn .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .model-picker-btn .chev { flex-shrink: 0; width: 10px; height: 6px; transition: transform .15s; }
-  .model-picker-btn.open .chev { transform: rotate(180deg); }
   .model-menu {
-    position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
-    min-width: 280px; max-width: 90vw;
-    background: #fff; border: 1px solid #ececec; border-radius: 14px;
+    position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 30;
+    min-width: 280px; max-width: min(90vw, 340px);
+    background: #fff; border: 1px solid #ececec; border-radius: 16px;
     box-shadow: 0 8px 28px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.06);
     padding: 6px; display: none;
   }
   .model-menu.open { display: block; }
+  .model-menu-title { font-size: 12px; color: #8e8e8e; padding: 8px 10px 4px; }
   .model-menu-item {
     display: flex; align-items: flex-start; gap: 10px; width: 100%;
     border: none; background: transparent; cursor: pointer; text-align: left;
@@ -71,7 +71,8 @@
   }
   .model-menu-item:hover { background: #f5f5f5; }
   .model-menu-item.selected { background: #f5f5f5; }
-  .model-menu-item .check { width: 16px; flex-shrink: 0; color: #171717; visibility: hidden; font-size: 14px; line-height: 1.4; }
+  .model-menu-item .m-wrap { flex: 1; min-width: 0; }
+  .model-menu-item .check { width: 16px; flex-shrink: 0; color: #171717; visibility: hidden; font-size: 14px; line-height: 1.4; text-align: right; }
   .model-menu-item.selected .check { visibility: visible; }
   .model-menu-item .m-name { font-weight: 500; word-break: break-all; }
   .model-menu-item .m-sub { font-size: 12px; color: #8e8e8e; margin-top: 1px; }
@@ -148,13 +149,6 @@
   <div class="main">
     <div class="topbar">
       <button class="menu-btn" id="menuBtn" title="菜单">☰</button>
-      <div class="model-picker" id="modelPicker">
-        <button class="model-picker-btn" id="modelPickerBtn" title="选择模型（选了哪个就优先用哪个，失败再按兜底链换）" aria-haspopup="true" aria-expanded="false">
-          <span class="model-name" id="modelPickerName">自动选择</span>
-          <svg class="chev" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="#737373" stroke-width="1.5" stroke-linecap="round"/></svg>
-        </button>
-        <div class="model-menu" id="modelMenu" role="menu"></div>
-      </div>
       <span class="hint" id="modeHint">通用聊天 · 支持多轮对话</span>
     </div>
     <div class="chat-wrap" id="chatWrap">
@@ -163,6 +157,12 @@
     <div class="input-wrap">
       <div class="input-box">
         <textarea id="input" placeholder="输入消息，Enter 发送，Shift+Enter 换行…" rows="1"></textarea>
+        <div class="model-picker" id="modelPicker">
+          <button class="model-picker-btn" id="modelPickerBtn" title="选择模型（选了哪个就优先用哪个，失败再按兜底链换）" aria-haspopup="true" aria-expanded="false">
+            <span class="model-name" id="modelPickerName">自动选择</span>
+          </button>
+          <div class="model-menu" id="modelMenu" role="menu"></div>
+        </div>
         <button class="send-btn" id="sendBtn" title="发送">↑</button>
       </div>
       <div class="input-hint" id="modeDesc">随便聊聊，支持多轮对话。</div>
@@ -200,6 +200,7 @@ function menuItem(id, name, sub) {
   check.className = 'check';
   check.textContent = '✓';
   const wrap = document.createElement('span');
+  wrap.className = 'm-wrap';
   const nameEl = document.createElement('span');
   nameEl.className = 'm-name';
   nameEl.style.display = 'block';
@@ -212,8 +213,8 @@ function menuItem(id, name, sub) {
     subEl.textContent = sub;
     wrap.appendChild(subEl);
   }
-  btn.appendChild(check);
   btn.appendChild(wrap);
+  btn.appendChild(check);
   btn.addEventListener('click', () => {
     setModel(id);
     closeMenu();
@@ -223,7 +224,11 @@ function menuItem(id, name, sub) {
 
 function renderMenu() {
   modelMenu.innerHTML = '';
-  modelMenu.appendChild(menuItem('', '自动选择', '按兜底链自动换'));
+  const title = document.createElement('div');
+  title.className = 'model-menu-title';
+  title.textContent = '选择模型';
+  modelMenu.appendChild(title);
+  modelMenu.appendChild(menuItem('', '自动选择', '推荐模型集，按兜底链自动换'));
   const sep = document.createElement('div');
   sep.className = 'model-menu-sep';
   modelMenu.appendChild(sep);
