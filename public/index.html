@@ -44,16 +44,38 @@
     display: flex; align-items: center; gap: 8px;
     padding: 10px 16px; border-bottom: 1px solid #f0f0f0;
   }
-  .model-select {
-    appearance: none; -webkit-appearance: none; border: none; background: #fff;
-    font-size: 16px; font-weight: 600; color: #171717; cursor: pointer;
-    padding: 6px 22px 6px 8px; border-radius: 10px;
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23737373' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat; background-position: right 8px center;
-    max-width: 60vw; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  .model-picker { position: relative; }
+  .model-picker-btn {
+    display: flex; align-items: center; gap: 6px;
+    border: none; background: transparent; cursor: pointer;
+    font-size: 16px; font-weight: 600; color: #171717;
+    padding: 6px 8px; border-radius: 10px; max-width: 60vw;
   }
-  .model-select:hover { background-color: #f5f5f5; }
-  .model-select:focus { outline: none; }
+  .model-picker-btn:hover { background: #f5f5f5; }
+  .model-picker-btn:focus { outline: none; }
+  .model-picker-btn .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-picker-btn .chev { flex-shrink: 0; width: 10px; height: 6px; transition: transform .15s; }
+  .model-picker-btn.open .chev { transform: rotate(180deg); }
+  .model-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
+    min-width: 280px; max-width: 90vw;
+    background: #fff; border: 1px solid #ececec; border-radius: 14px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.06);
+    padding: 6px; display: none;
+  }
+  .model-menu.open { display: block; }
+  .model-menu-item {
+    display: flex; align-items: flex-start; gap: 10px; width: 100%;
+    border: none; background: transparent; cursor: pointer; text-align: left;
+    padding: 9px 10px; border-radius: 9px; font-size: 14px; color: #171717;
+  }
+  .model-menu-item:hover { background: #f5f5f5; }
+  .model-menu-item.selected { background: #f5f5f5; }
+  .model-menu-item .check { width: 16px; flex-shrink: 0; color: #171717; visibility: hidden; font-size: 14px; line-height: 1.4; }
+  .model-menu-item.selected .check { visibility: visible; }
+  .model-menu-item .m-name { font-weight: 500; word-break: break-all; }
+  .model-menu-item .m-sub { font-size: 12px; color: #8e8e8e; margin-top: 1px; }
+  .model-menu-sep { height: 1px; background: #ececec; margin: 6px 4px; }
   .topbar .hint { font-size: 12px; color: #a3a3a3; }
   /* 聊天区：居中窄列 */
   .chat-wrap { flex: 1; overflow-y: auto; }
@@ -126,9 +148,13 @@
   <div class="main">
     <div class="topbar">
       <button class="menu-btn" id="menuBtn" title="菜单">☰</button>
-      <select class="model-select" id="modelSelect" title="选择模型（选了哪个就优先用哪个，失败再按兜底链换）">
-        <option value="">自动选择</option>
-      </select>
+      <div class="model-picker" id="modelPicker">
+        <button class="model-picker-btn" id="modelPickerBtn" title="选择模型（选了哪个就优先用哪个，失败再按兜底链换）" aria-haspopup="true" aria-expanded="false">
+          <span class="model-name" id="modelPickerName">自动选择</span>
+          <svg class="chev" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="#737373" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <div class="model-menu" id="modelMenu" role="menu"></div>
+      </div>
       <span class="hint" id="modeHint">通用聊天 · 支持多轮对话</span>
     </div>
     <div class="chat-wrap" id="chatWrap">
@@ -160,7 +186,70 @@ const chatEl = document.getElementById('chat');
 const chatWrap = document.getElementById('chatWrap');
 const inputEl = document.getElementById('input');
 const sendBtn = document.getElementById('sendBtn');
-const modelSelect = document.getElementById('modelSelect');
+const modelPicker = document.getElementById('modelPicker');
+const modelPickerBtn = document.getElementById('modelPickerBtn');
+const modelPickerName = document.getElementById('modelPickerName');
+const modelMenu = document.getElementById('modelMenu');
+let modelList = []; // [{id, provider, label}]，从 /api/health 拉
+
+function menuItem(id, name, sub) {
+  const btn = document.createElement('button');
+  btn.className = 'model-menu-item' + (selectedModel === id ? ' selected' : '');
+  btn.type = 'button';
+  const check = document.createElement('span');
+  check.className = 'check';
+  check.textContent = '✓';
+  const wrap = document.createElement('span');
+  const nameEl = document.createElement('span');
+  nameEl.className = 'm-name';
+  nameEl.style.display = 'block';
+  nameEl.textContent = name;
+  wrap.appendChild(nameEl);
+  if (sub) {
+    const subEl = document.createElement('span');
+    subEl.className = 'm-sub';
+    subEl.style.display = 'block';
+    subEl.textContent = sub;
+    wrap.appendChild(subEl);
+  }
+  btn.appendChild(check);
+  btn.appendChild(wrap);
+  btn.addEventListener('click', () => {
+    setModel(id);
+    closeMenu();
+  });
+  return btn;
+}
+
+function renderMenu() {
+  modelMenu.innerHTML = '';
+  modelMenu.appendChild(menuItem('', '自动选择', '按兜底链自动换'));
+  const sep = document.createElement('div');
+  sep.className = 'model-menu-sep';
+  modelMenu.appendChild(sep);
+  for (const m of modelList) {
+    modelMenu.appendChild(menuItem(m.id, m.label, m.provider));
+  }
+}
+
+function setModel(id) {
+  selectedModel = id;
+  const m = modelList.find((x) => x.id === id);
+  modelPickerName.textContent = m ? m.label : '自动选择';
+  renderMenu();
+}
+
+function openMenu() {
+  renderMenu();
+  modelMenu.classList.add('open');
+  modelPickerBtn.classList.add('open');
+  modelPickerBtn.setAttribute('aria-expanded', 'true');
+}
+function closeMenu() {
+  modelMenu.classList.remove('open');
+  modelPickerBtn.classList.remove('open');
+  modelPickerBtn.setAttribute('aria-expanded', 'false');
+}
 
 // ---- 模型选择器：从 /api/health 拉可切换的模型列表 ----
 async function loadModels() {
@@ -168,29 +257,27 @@ async function loadModels() {
     const res = await fetch('/api/health');
     const data = await res.json();
     if (data.ok && Array.isArray(data.models) && data.models.length) {
-      for (const m of data.models) {
-        const opt = document.createElement('option');
-        opt.value = m.id;
-        opt.textContent = m.provider + ' · ' + m.label;
-        modelSelect.appendChild(opt);
-      }
+      modelList = data.models.map((m) => ({ id: m.id, provider: m.provider, label: m.label }));
+      renderMenu();
       return;
     }
   } catch (e) { /* 用兜底列表 */ }
-  const fallback = [
-    { id: 'openrouter|recursive/flint-v1.1:free', label: 'OpenRouter · recursive/flint-v1.1:free' },
-    { id: 'openrouter|nvidia/nemotron-3.5-lightning:free', label: 'OpenRouter · nvidia/nemotron-3.5-lightning:free' },
-    { id: 'openrouter|google/gemma-4-26b-a4b-it:free', label: 'OpenRouter · google/gemma-4-26b-a4b-it:free' },
-    { id: 'pollinations|openai', label: 'Pollinations · openai' },
+  modelList = [
+    { id: 'openrouter|recursive/flint-v1.1:free', provider: 'OpenRouter', label: 'recursive/flint-v1.1:free' },
+    { id: 'openrouter|nvidia/nemotron-3.5-lightning:free', provider: 'OpenRouter', label: 'nvidia/nemotron-3.5-lightning:free' },
+    { id: 'openrouter|google/gemma-4-26b-a4b-it:free', provider: 'OpenRouter', label: 'google/gemma-4-26b-a4b-it:free' },
+    { id: 'pollinations|openai', provider: 'Pollinations', label: 'openai' },
   ];
-  for (const m of fallback) {
-    const opt = document.createElement('option');
-    opt.value = m.id;
-    opt.textContent = m.label;
-    modelSelect.appendChild(opt);
-  }
+  renderMenu();
 }
-modelSelect.addEventListener('change', () => { selectedModel = modelSelect.value; });
+modelPickerBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (modelMenu.classList.contains('open')) closeMenu(); else openMenu();
+});
+document.addEventListener('click', (e) => {
+  if (!modelPicker.contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 loadModels();
 
 // ---- Markdown 基础渲染：只处理代码块与行内代码，其余转义后保留换行 ----
