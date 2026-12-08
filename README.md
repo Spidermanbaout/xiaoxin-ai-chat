@@ -18,7 +18,7 @@
 
 后端按以下顺序自动切换，前一个失败或 20 秒超时就换下一个，全部失败返回中文友好错误。顶部模型选择器可以指定优先用的模型，选了哪个就优先用哪个，失败再按兜底链换：
 
-1. **OpenRouter** — `https://openrouter.ai/api/v1/chat/completions`，免费模型轮换：`recursive/flint-v1.1:free` → `nvidia/nemotron-3.5-lightning:free` → `google/gemma-4-26b-a4b-it:free`（2026-12-08 查官方模型列表确认均为免费；`deepseek/deepseek-chat-v3.1:free` 已下架）
+1. **OpenRouter** — `https://openrouter.ai/api/v1/chat/completions`，9 个免费模型轮换：`recursive/flint-v1.1:free` → `nvidia/nemotron-3-ultra-550b-a55b:free` → `nvidia/nemotron-3.5-lightning:free` → `nvidia/nemotron-3.5-super-vl:free` → `google/gemma-4-31b-it:free` → `google/gemma-4-26b-a4b-it:free` → `particle-ai/particle-1:free` → `~recursive/flint-latest:free` → `openrouter/free`（2026-12-08 查官方模型列表确认均为免费；`deepseek/deepseek-chat-v3.1:free` 已下架）
 2. **Gemini** — `generateContent` 接口（单独格式处理）
 3. **FreeModel** — `https://freemodel.in/v1/chat/completions`
 4. **InferAll** — `https://api.inferall.ai/v1/chat/completions`

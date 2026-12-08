@@ -269,8 +269,14 @@ async function loadModels() {
   } catch (e) { /* 用兜底列表 */ }
   modelList = [
     { id: 'openrouter|recursive/flint-v1.1:free', provider: 'OpenRouter', label: 'recursive/flint-v1.1:free' },
+    { id: 'openrouter|nvidia/nemotron-3-ultra-550b-a55b:free', provider: 'OpenRouter', label: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
     { id: 'openrouter|nvidia/nemotron-3.5-lightning:free', provider: 'OpenRouter', label: 'nvidia/nemotron-3.5-lightning:free' },
+    { id: 'openrouter|nvidia/nemotron-3.5-super-vl:free', provider: 'OpenRouter', label: 'nvidia/nemotron-3.5-super-vl:free' },
+    { id: 'openrouter|google/gemma-4-31b-it:free', provider: 'OpenRouter', label: 'google/gemma-4-31b-it:free' },
     { id: 'openrouter|google/gemma-4-26b-a4b-it:free', provider: 'OpenRouter', label: 'google/gemma-4-26b-a4b-it:free' },
+    { id: 'openrouter|particle-ai/particle-1:free', provider: 'OpenRouter', label: 'particle-ai/particle-1:free' },
+    { id: 'openrouter|~recursive/flint-latest:free', provider: 'OpenRouter', label: '~recursive/flint-latest:free' },
+    { id: 'openrouter|openrouter/free', provider: 'OpenRouter', label: 'openrouter/free' },
     { id: 'pollinations|openai', provider: 'Pollinations', label: 'openai' },
   ];
   renderMenu();

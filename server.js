@@ -14,8 +14,14 @@ const TIMEOUT_MS = 20000; // 每个模型 20 秒超时
 // pricing.prompt 为 "0" 的模型中挑的通用聊天模型；deepseek-chat-v3.1:free 已下架）
 const OPENROUTER_FREE_MODELS = [
   'recursive/flint-v1.1:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
+  'particle-ai/particle-1:free',
+  '~recursive/flint-latest:free',
+  'openrouter/free',
 ];
 
 // ---------- 限流 ----------
